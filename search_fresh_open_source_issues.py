@@ -1,38 +1,44 @@
-import subprocess
-import json
+"""Read-only search for fresh, unclaimed Java/Spring/Kafka/Redis issues in curated repos."""
 
-def run_gh_api(endpoint):
-    token = subprocess.check_output('gh auth token --user Shubh2-0', shell=True).decode().strip()
-    cmd = f'curl.exe -s -H "Authorization: Bearer {token}" -H "Accept: application/vnd.github+json" "https://api.github.com/{endpoint}"'
-    res = subprocess.check_output(cmd, shell=True).decode()
-    return json.loads(res)
+from github_client import get_github_token, search_github_issues
 
-print("Searching fresh open source Java / Spring Boot / Kafka issues for contribution...\n")
-
-repos = [
+CURATED_REPOS = [
     "spring-projects/spring-boot",
+    "spring-projects/spring-framework",
     "strimzi/strimzi-kafka-operator",
-    "johanhaleby/occurrent",
+    "resilience4j/resilience4j",
     "apache/rocketmq",
-    "hibernate/hibernate-orm"
+    "hibernate/hibernate-orm",
+    "redisson/redisson",
+    "johanhaleby/occurrent",
 ]
 
-results = []
+MAX_COMMENTS = 5
 
-for repo in repos:
+
+def main():
+    """Search curated Java backend repositories in one batched query and print unclaimed issues."""
+    token = get_github_token()
+    print("Searching fresh unclaimed Java / Spring Boot / Kafka / Redis issues...\n")
+
+    repo_filters = " ".join(f"repo:{repo}" for repo in CURATED_REPOS)
+    query = f"{repo_filters} is:issue is:open no:assignee -linked:pr -author:app/dependabot -author:app/renovate"
     try:
-        data = run_gh_api(f"search/issues?q=repo:{repo}+is:issue+is:open+label:%22help%20wanted%22+sort:updated-desc")
-        items = data.get("items", [])
-        print(f"=== {repo} (Found {len(items)} help-wanted issues) ===")
-        for item in items[:3]:
-            title = item.get("title")
-            url = item.get("html_url")
-            comments_count = item.get("comments")
-            updated = item.get("updated_at")
-            print(f"  - #{item.get('number')}: {title}")
-            print(f"    URL: {url} | Comments: {comments_count} | Updated: {updated}\n")
-            results.append({"repo": repo, "title": title, "url": url, "number": item.get("number")})
+        raw_items = search_github_issues(query, token=token, per_page=30)
     except Exception as e:
-        print(f"Error searching {repo}: {e}")
+        print(f"Error searching curated repos: {e}")
+        return
 
-print(f"\nTotal Candidate Open-Source Issues Discovered: {len(results)}")
+    items = [item for item in raw_items if item.get("comments", 0) <= MAX_COMMENTS]
+    for item in items[:15]:
+        repo_url = item.get("repository_url", "")
+        repo_name = "/".join(repo_url.split("/")[-2:])
+        labels = ", ".join(lbl.get("name", "") for lbl in item.get("labels", []) if lbl.get("name")) or "none"
+        print(f"- {repo_name}#{item.get('number')}: {item.get('title')}")
+        print(f"  URL: {item.get('html_url')} | Labels: {labels} | Comments: {item.get('comments', 0)}\n")
+
+    print(f"Total Candidate Unclaimed Issues Discovered: {len(items[:15])}")
+
+
+if __name__ == "__main__":
+    main()
